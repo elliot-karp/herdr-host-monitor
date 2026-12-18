@@ -28,9 +28,15 @@ export const DEFAULT_STATS = {
   ping: false,
 };
 
+export const PANEL_MIN_W = 360;
+export const PANEL_MAX_W = 1040;
+export const PANEL_MIN_H = 300;
+export const PANEL_MAX_H = 680;
+export const PANEL_SIZE_ORDER = ["compact", "medium", "wide"];
 export const PANEL_SIZES = {
-  compact: { width: 400, height: 500 },
-  expanded: { width: 840, height: 620 },
+  compact: { width: 520, height: 600, cols: 1 },
+  medium: { width: 760, height: 620, cols: 2 },
+  wide: { width: 940, height: 640, cols: 2 },
 };
 
 export function effectivePrefs(saved, modProps = {}) {
@@ -62,10 +68,16 @@ export function effectivePrefs(saved, modProps = {}) {
   }
   const rawHub = (modProps?.hubUrl ?? s.hubUrl ?? DEFAULT_HUB_URL);
   const hubUrl = typeof rawHub === "string" ? rawHub.trim().replace(/\/+$/, "") : "";
-  const panelSize = s.panelSize === "expanded" ? "expanded" : "compact";
+  const panelSize = PANEL_SIZE_ORDER.includes(s.panelSize)
+    ? s.panelSize
+    : (s.panelSize === "expanded" ? "wide" : "compact");
+  const panelW = num(s.panelW) !== null ? Math.max(PANEL_MIN_W, Math.min(PANEL_MAX_W, Math.round(num(s.panelW)))) : null;
+  const panelH = num(s.panelH) !== null ? Math.max(PANEL_MIN_H, Math.min(PANEL_MAX_H, Math.round(num(s.panelH)))) : null;
   return {
     hubUrl,
     panelSize,
+    panelW,
+    panelH,
     refreshSec: Math.max(5, Math.min(300, num(s.refreshSec) ?? DEFAULT_REFRESH_SEC)),
     thresholds,
     hosts,
@@ -143,7 +155,23 @@ export function setRefreshSec(prefs, sec) {
 }
 
 export function setPanelSize(prefs, size) {
-  return { ...prefs, panelSize: size === "expanded" ? "expanded" : "compact" };
+  const normalized = size === "expanded" ? "wide" : size;
+  return { ...prefs, panelSize: PANEL_SIZE_ORDER.includes(normalized) ? normalized : "compact", panelW: null, panelH: null };
+}
+
+export function setPanelDimensions(prefs, w, h) {
+  return {
+    ...prefs,
+    panelW: Math.max(PANEL_MIN_W, Math.min(PANEL_MAX_W, Math.round(w))),
+    panelH: Math.max(PANEL_MIN_H, Math.min(PANEL_MAX_H, Math.round(h))),
+  };
+}
+
+export function stepPanelSize(prefs, delta) {
+  const idx = PANEL_SIZE_ORDER.indexOf(prefs.panelSize);
+  const cur = idx >= 0 ? idx : 0;
+  const next = Math.max(0, Math.min(PANEL_SIZE_ORDER.length - 1, cur + delta));
+  return { ...prefs, panelSize: PANEL_SIZE_ORDER[next], panelW: null, panelH: null };
 }
 
 // Match an hc machine alias (e.g. devbox-lan, laptop-ts) to a hub host name.

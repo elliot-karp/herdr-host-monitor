@@ -13,6 +13,7 @@ import {
   formatBarHost,
   suggestAliasMatch,
   setPanelSize,
+  stepPanelSize,
 } from "../mods/host-monitor/lib/prefs.js";
 import { fmtNum, formatRate, metricLevel, worstLevel } from "../mods/host-monitor/lib/format.js";
 
@@ -97,8 +98,13 @@ test("effectivePrefs defaults to exec-only (empty hubUrl) and compact panel", ()
   assert.equal(p.panelSize, "compact");
   assert.equal(p.refreshSec, 30);
 
-  const expanded = setPanelSize(p, "expanded");
-  assert.equal(expanded.panelSize, "expanded");
+  const med = stepPanelSize(p, 1);
+  assert.equal(med.panelSize, "medium");
+  const wide = stepPanelSize(med, 1);
+  assert.equal(wide.panelSize, "wide");
+  assert.equal(stepPanelSize(wide, 1).panelSize, "wide");
+  assert.equal(stepPanelSize(wide, -1).panelSize, "medium");
+  assert.equal(setPanelSize(p, "expanded").panelSize, "wide");
 });
 
 test("reorderHost moves hosts cleanly for drag-and-drop", () => {

@@ -8,9 +8,11 @@ Monitor your local machine and every remote Linux/macOS host connected to Herdr 
 
 - **Zero setup:** Auto-discovers your local machine plus every connected `hc` machine and probes load, CPU %, RAM %, disk free/%, and live network rx/tx rate (~0.15s per host, no daemon required).
 - **Compact status bar:** Fits neatly in a 28px bottom bar (pairs side-by-side with [`herdr-usage-limits`](https://github.com/nozikov/herdr-usage-limits)).
-- **Draggable floating popover:** Click the bar to open a compact popover right above it; drag it anywhere by the header, or click `↗` / `↙` to toggle between compact (1-column) and expanded (2-column) views.
+- **Hover preview + click-to-pin popover:** Hover the bottom bar to preview right above it; click the bar to pin it in place until you click outside.
+- **Border & corner resizing:** Drag any outer edge or corner to resize live (automatically switches between 1- and 2-column grids and remembers your size).
+- **Pop-out movable window:** Click `↗` to pop out a wider floating window you can drag anywhere on screen and resize live.
 - **Built-in sparklines:** Records a rolling 1h/6h/24h local history in Herdr shared storage so you get sparklines out of the box.
-- **Customizable:** Drag-and-drop host ordering, per-host bar/panel visibility, per-metric toggles, refresh interval (`15s`–`120s`), and warn/alert thresholds.
+- **Customizable:** Drag-and-drop host ordering in Settings, per-host bar/panel visibility, per-metric toggles, refresh interval (`15s`–`120s`), and warn/alert thresholds.
 - **Optional hub mode:** Point `props.hubUrl` at a compatible `/data.json` endpoint for 24/7 history, Wi-Fi signal, ping, and non-Herdr hosts (with automatic `hc exec` fallback).
 
 ## Install
