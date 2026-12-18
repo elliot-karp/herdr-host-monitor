@@ -14,6 +14,7 @@ import {
   suggestAliasMatch,
   setPanelSize,
   stepPanelSize,
+  setSourceMode,
 } from "../mods/host-monitor/lib/prefs.js";
 import { fmtNum, formatRate, metricLevel, worstLevel } from "../mods/host-monitor/lib/format.js";
 
@@ -95,8 +96,17 @@ test("local rolling history records samples, builds series, and downsamples >1h"
 test("effectivePrefs defaults to exec-only (empty hubUrl) and compact panel", () => {
   const p = effectivePrefs(null, {});
   assert.equal(p.hubUrl, "");
+  assert.equal(p.sourceMode, "exec");
+  assert.equal(p.activeHubUrl, "");
   assert.equal(p.panelSize, "compact");
   assert.equal(p.refreshSec, 30);
+
+  const withHub = effectivePrefs(null, { hubUrl: "http://127.0.0.1:8088" });
+  assert.equal(withHub.sourceMode, "hub");
+  assert.equal(withHub.activeHubUrl, "http://127.0.0.1:8088");
+  const forcedExec = effectivePrefs(setSourceMode(withHub, "exec"), { hubUrl: "http://127.0.0.1:8088" });
+  assert.equal(forcedExec.sourceMode, "exec");
+  assert.equal(forcedExec.activeHubUrl, "");
 
   const med = stepPanelSize(p, 1);
   assert.equal(med.panelSize, "medium");

@@ -68,6 +68,10 @@ export function effectivePrefs(saved, modProps = {}) {
   }
   const rawHub = (modProps?.hubUrl ?? s.hubUrl ?? DEFAULT_HUB_URL);
   const hubUrl = typeof rawHub === "string" ? rawHub.trim().replace(/\/+$/, "") : "";
+  const sourceMode = (s.sourceMode === "exec" || s.sourceMode === "hub")
+    ? s.sourceMode
+    : (hubUrl ? "hub" : "exec");
+  const activeHubUrl = sourceMode === "hub" ? hubUrl : "";
   const panelSize = PANEL_SIZE_ORDER.includes(s.panelSize)
     ? s.panelSize
     : (s.panelSize === "expanded" ? "wide" : "compact");
@@ -75,6 +79,8 @@ export function effectivePrefs(saved, modProps = {}) {
   const panelH = num(s.panelH) !== null ? Math.max(PANEL_MIN_H, Math.min(PANEL_MAX_H, Math.round(num(s.panelH)))) : null;
   return {
     hubUrl,
+    activeHubUrl,
+    sourceMode,
     panelSize,
     panelW,
     panelH,
@@ -148,6 +154,10 @@ export function setThreshold(prefs, metric, kind, value) {
     ...prefs,
     thresholds: { ...prefs.thresholds, [metric]: next },
   };
+}
+
+export function setSourceMode(prefs, mode) {
+  return { ...prefs, sourceMode: mode === "hub" ? "hub" : "exec" };
 }
 
 export function setRefreshSec(prefs, sec) {
@@ -228,8 +238,9 @@ export function probeTargets(hcMachines = [], localName = "local") {
  * Merge optional hub hosts + Herdr machines (local + remote) + direct `exec` probe snapshots.
  */
 export function resolveHosts(hubHosts = {}, hcMachines = [], prefs = effectivePrefs(null), probeHosts = {}) {
-  const hubNames = Object.keys(hubHosts ?? {});
-  const hasHub = Boolean(prefs.hubUrl) && hubNames.length > 0;
+  const effectiveHub = prefs.activeHubUrl ?? prefs.hubUrl;
+  const hubNames = effectiveHub ? Object.keys(hubHosts ?? {}) : [];
+  const hasHub = Boolean(effectiveHub) && hubNames.length > 0;
   const byId = new Map();
 
   for (const name of hubNames) {
@@ -309,7 +320,7 @@ export function resolveHosts(hubHosts = {}, hcMachines = [], prefs = effectivePr
       host.online = true;
       host.live = true;
       host.source = "exec";
-      host.fallback = Boolean(prefs.hubUrl) && !host.execOnly;
+      host.fallback = Boolean(effectiveHub) && !host.execOnly;
     }
   }
 

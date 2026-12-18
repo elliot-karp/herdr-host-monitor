@@ -2,7 +2,9 @@
 
 A zero-setup multi-host system monitor mod for the [Herdr desktop app](https://herdr.dev).
 
-Monitor your local machine and every remote Linux/macOS host connected to Herdr Core (`hc`) directly from the bottom status bar — with a draggable floating popover, expandable 2-column dashboard, local 1h/6h/24h sparklines, drag-and-drop host ordering, and customizable warning/alert thresholds.
+![Host monitor preview](preview.png)
+
+Monitor your local machine and every remote Linux/macOS host connected to Herdr Core (`hc`) directly from the bottom status bar — with a hover/click-to-pin popover, live border resizing, wider pop-out floating window, local 1h/6h/24h sparklines, drag-and-drop host ordering, and customizable warning/alert thresholds.
 
 ## Features
 
@@ -62,9 +64,11 @@ Side-by-side with `usage-limits`:
 herdr-app check ~/.config/herdr-app/mods/host-monitor
 ```
 
-## Optional hub mode
+## Optional hub mode (`netmon` / custom `/data.json`)
 
-If you run a central metrics hub serving `GET /data.json?hours=1|6|24[&host=<id>]`, pass `hubUrl` in layout props:
+Out of the box, `host-monitor` needs no daemon or server — it probes your local machine and every connected `hc` machine directly and records local 1h/6h/24h sparklines.
+
+If you also run a lightweight metrics hub such as `netmon` (or any service exposing `GET /data.json?hours=1|6|24[&host=<id>]`), pass `hubUrl` in layout props to unlock 24/7 history while Herdr is closed, Wi-Fi signal / ping / speedtest stats, and non-Herdr hosts:
 
 ```json
 {
@@ -73,7 +77,7 @@ If you run a central metrics hub serving `GET /data.json?hours=1|6|24[&host=<id>
 }
 ```
 
-If the hub is unreachable, the mod automatically falls back to direct `hc exec` probes.
+If the hub is ever unreachable, the mod automatically falls back to direct `hc exec` probes.
 
 ## Development
 

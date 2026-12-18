@@ -22,6 +22,7 @@ import {
   setAliasMapping,
   setThreshold,
   setRefreshSec,
+  setSourceMode,
   setPanelDimensions,
   suggestAliasMatch,
   probeTargets,
@@ -196,8 +197,9 @@ export default class HostMonitor extends View {
 
   hydrateFromCache(p = props() ?? {}) {
     const prefs = this.prefs();
+    const hub = prefs.activeHubUrl;
     const mainSnap = loadChunked(KEY_SNAP_MAIN);
-    if (mainSnap && (mainSnap.hubUrl ?? "") === prefs.hubUrl) {
+    if (mainSnap && (mainSnap.hubUrl ?? "") === hub) {
       if (mainSnap.data) this.data = mainSnap.data;
       if (mainSnap.probeHosts && typeof mainSnap.probeHosts === "object") {
         this.probeHosts = mainSnap.probeHosts;
@@ -209,9 +211,9 @@ export default class HostMonitor extends View {
     if (histSnap && typeof histSnap === "object") {
       this.localHistory = histSnap;
     }
-    if (prefs.hubUrl) {
+    if (hub) {
       const seriesSnap = loadChunked(KEY_SNAP_SERIES);
-      if (seriesSnap && seriesSnap.hubUrl === prefs.hubUrl && seriesSnap.byHours && typeof seriesSnap.byHours === "object") {
+      if (seriesSnap && seriesSnap.hubUrl === hub && seriesSnap.byHours && typeof seriesSnap.byHours === "object") {
         this.seriesCache = seriesSnap.byHours;
         this.seriesByHost = { ...(this.seriesCache[String(this.hours)] ?? {}) };
       }
@@ -275,7 +277,8 @@ export default class HostMonitor extends View {
 
   fetchSeriesLazy(cx) {
     const prefs = this.prefs();
-    if (!this.panelShowing() || this.tab !== "cards" || !prefs.hubUrl || this.hubDown || !this.data) return;
+    const hub = prefs.activeHubUrl;
+    if (!this.panelShowing() || this.tab !== "cards" || !hub || this.hubDown || !this.data) return;
     const gen = ++this.seriesGen;
     const hours = this.hours;
     const visibleLive = this.allHosts(prefs)
@@ -287,7 +290,7 @@ export default class HostMonitor extends View {
       for (const h of visibleLive) {
         if (gen !== this.seriesGen || this.tab !== "cards") break;
         try {
-          const sr = await exec("curl", ["-sfS", "--max-time", "5", `${prefs.hubUrl}/data.json?hours=${hours}&host=${encodeURIComponent(h.id)}`]);
+          const sr = await exec("curl", ["-sfS", "--max-time", "5", `${hub}/data.json?hours=${hours}&host=${encodeURIComponent(h.id)}`]);
           if (gen !== this.seriesGen) break;
           if (sr.code === 0 && sr.stdout) {
             const sp = parseHubData(JSON.parse(sr.stdout));
@@ -295,7 +298,7 @@ export default class HostMonitor extends View {
               this.seriesByHost[h.id] = sp.series;
               const bucket = { ...(this.seriesCache[String(hours)] ?? {}), [h.id]: sp.series };
               this.seriesCache[String(hours)] = bucket;
-              this.persistSeriesCache(prefs.hubUrl);
+              this.persistSeriesCache(hub);
               later.notify();
             }
           }
@@ -327,8 +330,9 @@ export default class HostMonitor extends View {
       let shouldFetchSeries = false;
       try {
         const prefs = this.prefs();
+        const hub = prefs.activeHubUrl;
 
-        if (!prefs.hubUrl) {
+        if (!hub) {
           this.data = null;
           this.hubDown = false;
           this.hubError = null;
@@ -343,9 +347,9 @@ export default class HostMonitor extends View {
           this.probeHosts = nextProbes;
           this.lastFetchMs = Date.now();
           this.recordExecHistory(prefs);
-          this.persistMainCache(prefs.hubUrl);
+          this.persistMainCache("");
         } else {
-          const url = `${prefs.hubUrl}/data.json?hours=1`;
+          const url = `${hub}/data.json?hours=1`;
           let hubParsed = null;
           try {
             const r = await exec("curl", ["-sfS", "--max-time", "5", url]);
@@ -369,7 +373,7 @@ export default class HostMonitor extends View {
             if (!needProbe.length) {
               this.probeHosts = {};
             }
-            this.persistMainCache(prefs.hubUrl);
+            this.persistMainCache(hub);
             later.notify();
 
             if (needProbe.length) {
@@ -382,7 +386,7 @@ export default class HostMonitor extends View {
               }));
               this.probeHosts = nextProbes;
               this.recordExecHistory(prefs);
-              this.persistMainCache(prefs.hubUrl);
+              this.persistMainCache(hub);
             }
 
             shouldFetchSeries = this.panelShowing() && this.tab === "cards";
@@ -400,7 +404,7 @@ export default class HostMonitor extends View {
             this.probeHosts = nextProbes;
             this.lastFetchMs = Date.now();
             this.recordExecHistory(prefs);
-            this.persistMainCache(prefs.hubUrl);
+            this.persistMainCache(hub);
           }
         }
       } finally {
@@ -568,17 +572,7 @@ export default class HostMonitor extends View {
       .bg(t.chrome)
       .when(p.border !== false, (e) => e.border_t(1).border_color(t.border))
       .text_size(11).text_color(t.muted)
-      .child(div().flex_1().min_w(0).overflow_hidden().child(popover))
-      .child(div().id("hm-bar-settings").size(20).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
-        .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Host monitor settings")
-        .on_mouse_down("left", hold)
-        .on_click((_e, c) => {
-          this.tab = "settings";
-          this.popoverOpen = true;
-          this.popoverPinned = true;
-          c.notify();
-        })
-        .child(div().text_size(11).child("⚙")));
+      .child(div().flex_1().min_w(0).overflow_hidden().child(popover));
   }
 
   renderHostCard(host, prefs, t, mono, cardW) {
@@ -800,7 +794,7 @@ export default class HostMonitor extends View {
 
       hostBlock.child(headRow);
 
-      const visibleStats = prefs.hubUrl ? STAT_KEYS : STAT_KEYS.filter((sk) => sk !== "ping");
+      const visibleStats = prefs.activeHubUrl ? STAT_KEYS : STAT_KEYS.filter((sk) => sk !== "ping");
       const statRow = h_flex().pl(34).py(2).gap(10).flex_wrap()
         .children(visibleStats.map((sk) => h_flex().id(`hm-set-stat-${h.id}-${sk}`).gap(5).items_center().cursor_pointer()
           .on_mouse_down("left", hold)
@@ -814,7 +808,7 @@ export default class HostMonitor extends View {
     body.child(hostList);
 
     const aliasCandidates = hcList.filter((m) => !hubNames.includes(m.name));
-    if (prefs.hubUrl && aliasCandidates.length && hubNames.length) {
+    if (prefs.activeHubUrl && aliasCandidates.length && hubNames.length) {
       body.child(rule(t));
       const aliasSec = v_flex().gap(6)
         .child(div().font_semibold().text_size(11.5).child("Machine aliases → hub hosts"))
@@ -839,6 +833,38 @@ export default class HostMonitor extends View {
     }
 
     body.child(rule(t));
+    // Data source mode toggle (Direct hc exec vs optional Hub)
+    const sourceSec = v_flex().gap(4)
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .child(div().flex_1().font_semibold().text_size(11.5).child("Data source"))
+        .children([
+          ["exec", "Direct (hc exec)"],
+          ["hub", "Hub (netmon)"],
+        ].map(([mode, label]) => {
+          const active = prefs.sourceMode === mode;
+          const disabled = mode === "hub" && !prefs.hubUrl;
+          return div().id(`hm-mode-${mode}`).px(8).py(2).rounded(5)
+            .when(!disabled, (el) => el.cursor_pointer())
+            .opacity(disabled ? 0.45 : 1)
+            .border_1().border_color(active ? t.accent : t.border)
+            .bg(active ? t.hover : t.surface)
+            .text_size(11).text_color(active ? t.foreground : t.muted)
+            .when(disabled, (el) => el.tooltip("Set props.hubUrl in your layout to enable Hub mode"))
+            .on_mouse_down("left", hold)
+            .on_click((_e, c) => {
+              if (disabled || active) return;
+              this.savePrefs(setSourceMode(this.prefs(), mode), c);
+              this.refresh(c);
+            })
+            .child(label);
+        })));
+    if (prefs.hubUrl) {
+      sourceSec.child(div().text_size(10).text_color(t.dim).truncate().child(`Hub URL: ${prefs.hubUrl}`));
+    } else {
+      sourceSec.child(div().text_size(10).text_color(t.dim).child("To use a hub, add props.hubUrl in your layout."));
+    }
+    body.child(sourceSec);
+
     body.child(h_flex().gap(6).items_center().flex_wrap()
       .child(div().flex_1().font_semibold().text_size(11.5).child("Refresh"))
       .children(REFRESH_CHOICES.map((sec) => div().id(`hm-refresh-${sec}`).px(7).py(2).rounded(5).cursor_pointer()
@@ -864,7 +890,7 @@ export default class HostMonitor extends View {
       ["mem", "RAM", "%", 5],
       ["disk", "Disk", "%", 5],
     ];
-    if (prefs.hubUrl) thMetrics.push(["ping", "Internet ping", "ms", 10]);
+    if (prefs.activeHubUrl) thMetrics.push(["ping", "Internet ping", "ms", 10]);
 
     for (const [key, label, unit, step] of thMetrics) {
       const cur = prefs.thresholds[key];
@@ -900,8 +926,8 @@ export default class HostMonitor extends View {
     const liveCount = hosts.filter((h) => h.live).length;
 
     const verdict = this.data?.verdict;
-    const verdictOk = prefs.hubUrl ? (!this.hubDown && (verdict ? verdict.ok : true)) : liveCount > 0;
-    const verdictText = prefs.hubUrl
+    const verdictOk = prefs.activeHubUrl ? (!this.hubDown && (verdict ? verdict.ok : true)) : liveCount > 0;
+    const verdictText = prefs.activeHubUrl
       ? (this.hubDown ? "Hub unreachable (exec)" : (verdict?.text || (this.loading ? "Loading…" : "Connected")))
       : (this.loading && !liveCount ? "Loading…" : `${liveCount} ${liveCount === 1 ? "host" : "hosts"} live`);
 
