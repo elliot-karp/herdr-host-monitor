@@ -1,0 +1,14 @@
+{
+  "name": "herdr-host-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-setup multi-host system monitor mod for Herdr desktop app",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "check": "node --check mods/host-monitor/main.js mods/host-monitor/lib/*.js"
+  }
+}
