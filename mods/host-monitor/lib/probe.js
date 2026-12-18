@@ -19,7 +19,7 @@ case "$os" in
       /Pages wired down:/ { gsub(/[^0-9]/,"",$4); w=$4 }
       /Pages occupied by compressor:/ { gsub(/[^0-9]/,"",$5); c=$5 }
       END { if (total > 0 && ps > 0) printf "%.1f", ((a+w+c)*ps/total)*100 }')
-    net=$(netstat -ibn 2>/dev/null | awk 'NR>1 && $1 !~ /^lo/ && $4 ~ /Link#/ && $7 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/ {if(!seen[$1]++){rx+=$7; tx+=$10}} END{if(rx+tx>0) printf "%.0f %.0f", rx, tx}')
+    net=$(netstat -ibn 2>/dev/null | awk 'NR>1 && $1 !~ /^lo/ && $3 ~ /Link#/ && NF>=10 && $(NF-4) ~ /^[0-9]+$/ && $(NF-1) ~ /^[0-9]+$/ {if(!seen[$1]++){rx+=$(NF-4); tx+=$(NF-1)}} END{if(rx+tx>0) printf "%.0f %.0f", rx, tx}')
     disk_mount=/System/Volumes/Data
     [ -d "$disk_mount" ] || disk_mount=/
     ;;
@@ -47,7 +47,8 @@ net_tx_b=$(printf "%s" "$net" | awk '{print $2}')
 [ -n "$disk_pct" ] && echo "disk_pct=$disk_pct"
 [ -n "$disk_free" ] && echo "disk_free=$disk_free"
 [ -n "$net_rx_b" ] && echo "net_rx_b=$net_rx_b"
-[ -n "$net_tx_b" ] && echo "net_tx_b=$net_tx_b"`;
+[ -n "$net_tx_b" ] && echo "net_tx_b=$net_tx_b"
+exit 0`;
 
 export function parseProbeOutput(stdout, prev = null, nowMs = Date.now()) {
   if (!stdout || typeof stdout !== "string") return null;
