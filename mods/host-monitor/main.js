@@ -32,12 +32,13 @@ import {
 } from "./lib/prefs.js";
 
 const KEY_PREFS = "host-monitor.prefs";
-const KEY_SNAP_MAIN = "host-monitor.snap.main";
-const KEY_SNAP_SERIES = "host-monitor.snap.series";
-const KEY_LOCAL_HIST = "host-monitor.hist.local";
 const KEY_DETACHED_ID = "host-monitor.detachedId";
-const SNAP_CHUNK_SIZE = 330000; // characters per chunk (well under 1 MiB per stored value)
-const REFRESH_TICK_MS = 1000;
+const LEGACY_SHARED_PREFIXES = [
+  "host-monitor.snap.main",
+  "host-monitor.snap.series",
+  "host-monitor.hist.local",
+];
+const REFRESH_TICK_MS = 5000;
 const PROBE_TIMEOUT_MS = 8000;
 const PROBE_MAX_MISSES = 2;
 const DETACH_DRAG_PX = 8;
@@ -46,41 +47,39 @@ const PANEL_CLOSE_DELAY_MS = 300;
 
 const hold = (_e, cx) => cx.stop_propagation();
 
-// --- Shared chunked storage helpers ---
+// --- In-memory session cache (never persist large telemetry/series arrays to shared.json) ---
 
-function saveChunked(prefix, payload, chunkSize = SNAP_CHUNK_SIZE) {
-  try {
-    const str = JSON.stringify(payload);
-    const n = Math.max(1, Math.ceil(str.length / chunkSize));
-    const prevMeta = shared(`${prefix}.meta`);
-    const prevN = num(prevMeta?.n) ?? 0;
-    for (let k = 0; k < n; k++) {
-      setShared(`${prefix}.${k}`, str.slice(k * chunkSize, (k + 1) * chunkSize));
-    }
-    setShared(`${prefix}.meta`, { n, at: Date.now() });
-    for (let k = n; k < prevN; k++) {
-      setShared(`${prefix}.${k}`, null);
-    }
-    return n;
-  } catch {
-    return 0;
-  }
-}
+const MEM_CACHE = {
+  hubUrl: "",
+  at: 0,
+  data: null,
+  probeHosts: {},
+  hubDown: false,
+  seriesHubUrl: "",
+  seriesCache: {},
+  localHistory: {},
+};
 
-function loadChunked(prefix) {
-  try {
-    const meta = shared(`${prefix}.meta`);
-    const n = num(meta?.n);
-    if (!n || n <= 0) return null;
-    let str = "";
-    for (let k = 0; k < n; k++) {
-      const part = shared(`${prefix}.${k}`);
-      if (typeof part !== "string") return null;
-      str += part;
+let legacyPurged = false;
+
+function purgeLegacySharedBlobs() {
+  if (legacyPurged) return;
+  legacyPurged = true;
+  for (const prefix of LEGACY_SHARED_PREFIXES) {
+    try {
+      const meta = shared(`${prefix}.meta`);
+      const n = num(meta?.n) ?? 0;
+      if (meta !== null && meta !== undefined) {
+        for (let k = 0; k < Math.max(n, 4); k++) {
+          if (shared(`${prefix}.${k}`) !== undefined && shared(`${prefix}.${k}`) !== null) {
+            setShared(`${prefix}.${k}`, null);
+          }
+        }
+        setShared(`${prefix}.meta`, null);
+      }
+    } catch {
+      // Ignore cleanup errors on fresh or read-only stores
     }
-    return JSON.parse(str);
-  } catch {
-    return null;
   }
 }
 
@@ -193,10 +192,11 @@ export default class HostMonitor extends View {
     this.hydrateFromCache(p);
 
     if (!checking()) {
+      purgeLegacySharedBlobs();
       this.refresh(cx);
-      cx.timer.every(REFRESH_TICK_MS, (next) => this.maybeRefresh(next));
-      cx.timer.every(5000, (next) => {
-        if (this.popoverOpen || this.isDetached(props() ?? {})) next.notify();
+      cx.timer.every(REFRESH_TICK_MS, (next) => {
+        this.maybeRefresh(next);
+        if (this.panelShowing(props() ?? {})) next.notify();
       });
     }
   }
@@ -216,51 +216,41 @@ export default class HostMonitor extends View {
     return this.isDetached(p) || this.popoverOpen;
   }
 
-  hydrateFromCache(p = props() ?? {}) {
+  hydrateFromCache(_p = props() ?? {}) {
     const prefs = this.prefs();
     const hub = prefs.activeHubUrl;
-    const mainSnap = loadChunked(KEY_SNAP_MAIN);
-    if (mainSnap && (mainSnap.hubUrl ?? "") === hub) {
-      if (mainSnap.data) this.data = mainSnap.data;
-      if (mainSnap.probeHosts && typeof mainSnap.probeHosts === "object") {
-        this.probeHosts = mainSnap.probeHosts;
+    if (MEM_CACHE.at > 0 && MEM_CACHE.hubUrl === hub) {
+      if (MEM_CACHE.data) this.data = MEM_CACHE.data;
+      if (MEM_CACHE.probeHosts && typeof MEM_CACHE.probeHosts === "object") {
+        this.probeHosts = { ...MEM_CACHE.probeHosts };
       }
-      this.hubDown = Boolean(mainSnap.hubDown);
-      this.lastFetchMs = num(mainSnap.at) ?? 0;
+      this.hubDown = Boolean(MEM_CACHE.hubDown);
+      this.lastFetchMs = MEM_CACHE.at;
     }
-    const histSnap = loadChunked(KEY_LOCAL_HIST);
-    if (histSnap && typeof histSnap === "object") {
-      this.localHistory = histSnap;
+    if (MEM_CACHE.localHistory && typeof MEM_CACHE.localHistory === "object") {
+      this.localHistory = MEM_CACHE.localHistory;
     }
-    if (hub) {
-      const seriesSnap = loadChunked(KEY_SNAP_SERIES);
-      if (seriesSnap && seriesSnap.hubUrl === hub && seriesSnap.byHours && typeof seriesSnap.byHours === "object") {
-        this.seriesCache = seriesSnap.byHours;
-        this.seriesByHost = { ...(this.seriesCache[String(this.hours)] ?? {}) };
-      }
+    if (hub && MEM_CACHE.seriesHubUrl === hub) {
+      this.seriesCache = MEM_CACHE.seriesCache;
+      this.seriesByHost = { ...(this.seriesCache[String(this.hours)] ?? {}) };
     }
   }
 
   persistMainCache(hubUrl) {
-    saveChunked(KEY_SNAP_MAIN, {
-      hubUrl,
-      at: this.lastFetchMs,
-      data: this.data,
-      probeHosts: this.probeHosts,
-      hubDown: this.hubDown,
-    });
+    MEM_CACHE.hubUrl = hubUrl;
+    MEM_CACHE.at = this.lastFetchMs;
+    MEM_CACHE.data = this.data;
+    MEM_CACHE.probeHosts = this.probeHosts;
+    MEM_CACHE.hubDown = this.hubDown;
   }
 
   persistSeriesCache(hubUrl) {
-    saveChunked(KEY_SNAP_SERIES, {
-      hubUrl,
-      at: Date.now(),
-      byHours: this.seriesCache,
-    });
+    MEM_CACHE.seriesHubUrl = hubUrl;
+    MEM_CACHE.seriesCache = this.seriesCache;
   }
 
   persistLocalHistory() {
-    saveChunked(KEY_LOCAL_HIST, this.localHistory);
+    MEM_CACHE.localHistory = this.localHistory;
   }
 
   prefs() {
