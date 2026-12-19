@@ -38,6 +38,8 @@ const KEY_LOCAL_HIST = "host-monitor.hist.local";
 const KEY_DETACHED_ID = "host-monitor.detachedId";
 const SNAP_CHUNK_SIZE = 330000; // characters per chunk (well under 1 MiB per stored value)
 const REFRESH_TICK_MS = 1000;
+const PROBE_TIMEOUT_MS = 8000;
+const PROBE_MAX_MISSES = 2;
 const DETACH_DRAG_PX = 8;
 const PANEL_OPEN_DELAY_MS = 150;
 const PANEL_CLOSE_DELAY_MS = 300;
@@ -106,19 +108,38 @@ function sparklineView(label, pts, unit, color, t) {
   const step = Math.max(1, Math.ceil(vals.length / maxBars));
   const sampled = [];
   for (let i = 0; i < vals.length; i += step) sampled.push(vals[i]);
-  const lo = Math.min(...sampled);
-  const hi = Math.max(...sampled);
-  const span = hi - lo || 1;
-  const last = sampled[sampled.length - 1];
+  const bars = sampled.slice(-maxBars);
+  const padCount = Math.max(0, maxBars - bars.length);
+  const last = bars[bars.length - 1];
   const barH = 16;
+
+  // Percentage metrics scale on 0..100 so flat/nearly-flat readings (e.g. 81% disk)
+  // render at their real proportion instead of a 100% cliff or 2px flat line.
+  let lo;
+  let hi;
+  if (unit === "%") {
+    lo = 0;
+    hi = 100;
+  } else {
+    const minV = Math.min(...bars);
+    const maxV = Math.max(...bars);
+    lo = Math.min(0, minV);
+    hi = Math.max(maxV, lo + 1);
+  }
+  const span = hi - lo || 1;
+
+  const slots = [];
+  for (let i = 0; i < padCount; i++) {
+    slots.push(div().flex_1().h(2).rounded(1).bg(t.border).opacity(0.45));
+  }
+  for (const v of bars) {
+    const h = Math.max(2, Math.round(((v - lo) / span) * (barH - 2)) + 2);
+    slots.push(div().flex_1().h(h).rounded(1).bg(color).opacity(0.8));
+  }
 
   return h_flex().gap(6).items_center()
     .child(div().w(40).flex_none().text_size(10).text_color(t.dim).child(label))
-    .child(h_flex().flex_1().h(barH).gap(1).items_end()
-      .children(sampled.map((v) => {
-        const h = Math.max(2, Math.round(((v - lo) / span) * (barH - 2)) + 2);
-        return div().flex_1().h(h).rounded(1).bg(color).opacity(0.75);
-      })))
+    .child(h_flex().flex_1().h(barH).gap(2).items_end().children(slots))
     .child(div().w(44).flex_none().text_right().text_size(10).text_color(t.muted).child(`${fmtNum(last)}${unit}`));
 }
 
@@ -265,7 +286,7 @@ export default class HostMonitor extends View {
 
   async runProbe(execOn, prevSample = null) {
     try {
-      const opts = { timeout: 5000 };
+      const opts = { timeout: PROBE_TIMEOUT_MS };
       if (execOn !== null && execOn !== undefined) opts.on = execOn;
       const r = await exec("sh", ["-c", PROBE_CMD], opts);
       if (r.code !== 0) return null;
@@ -273,6 +294,20 @@ export default class HostMonitor extends View {
     } catch {
       return null;
     }
+  }
+
+  async probeAllTargets(targets) {
+    const nextProbes = {};
+    await Promise.all(targets.map(async (t) => {
+      const prev = this.probeHosts?.[t.key] ?? null;
+      const res = t.ready ? await this.runProbe(t.execOn, prev) : null;
+      if (res) {
+        nextProbes[t.key] = { ...res, misses: 0 };
+      } else if (prev && (prev.misses ?? 0) < PROBE_MAX_MISSES) {
+        nextProbes[t.key] = { ...prev, misses: (prev.misses ?? 0) + 1 };
+      }
+    }));
+    return nextProbes;
   }
 
   fetchSeriesLazy(cx) {
@@ -336,15 +371,8 @@ export default class HostMonitor extends View {
           this.data = null;
           this.hubDown = false;
           this.hubError = null;
-          const targets = probeTargets(this.knownMachines(), this.probeHosts?.__local__?.hostname || "local")
-            .filter((t) => t.ready);
-          const nextProbes = {};
-          await Promise.all(targets.map(async (t) => {
-            const prev = this.probeHosts?.[t.key] ?? null;
-            const res = await this.runProbe(t.execOn, prev);
-            if (res) nextProbes[t.key] = res;
-          }));
-          this.probeHosts = nextProbes;
+          const targets = probeTargets(this.knownMachines(), this.probeHosts?.__local__?.hostname || "local");
+          this.probeHosts = await this.probeAllTargets(targets);
           this.lastFetchMs = Date.now();
           this.recordExecHistory(prefs);
           this.persistMainCache("");
@@ -382,7 +410,11 @@ export default class HostMonitor extends View {
                 const execOn = h.hcMachine === "__local__" ? null : h.hcMachine;
                 const prev = this.probeHosts?.[h.hcMachine] ?? this.probeHosts?.[h.id] ?? null;
                 const res = await this.runProbe(execOn, prev);
-                if (res) nextProbes[h.hcMachine] = res;
+                if (res) {
+                  nextProbes[h.hcMachine] = { ...res, misses: 0 };
+                } else if (prev && (prev.misses ?? 0) < PROBE_MAX_MISSES) {
+                  nextProbes[h.hcMachine] = { ...prev, misses: (prev.misses ?? 0) + 1 };
+                }
               }));
               this.probeHosts = nextProbes;
               this.recordExecHistory(prefs);
@@ -393,15 +425,8 @@ export default class HostMonitor extends View {
           } else {
             this.hubDown = true;
             this.data = markHubHostsDown(this.data);
-            const targets = probeTargets(this.knownMachines(), this.probeHosts?.__local__?.hostname || "local")
-              .filter((t) => t.ready);
-            const nextProbes = {};
-            await Promise.all(targets.map(async (t) => {
-              const prev = this.probeHosts?.[t.key] ?? null;
-              const res = await this.runProbe(t.execOn, prev);
-              if (res) nextProbes[t.key] = res;
-            }));
-            this.probeHosts = nextProbes;
+            const targets = probeTargets(this.knownMachines(), this.probeHosts?.__local__?.hostname || "local");
+            this.probeHosts = await this.probeAllTargets(targets);
             this.lastFetchMs = Date.now();
             this.recordExecHistory(prefs);
             this.persistMainCache(hub);
@@ -526,10 +551,13 @@ export default class HostMonitor extends View {
         .tooltip(this.hubError ?? "Host monitor")
         .child(msg));
     } else {
-      barHosts.forEach((h) => {
+      barHosts.forEach((h, i) => {
+        if (i > 0) {
+          trigger.child(div().w(1).h(12).bg(t.border).flex_none());
+        }
         const fmt = formatBarHost(h, prefs);
         const dotColor = levelColor(fmt.level, t);
-        const hostRow = h_flex().id(`hm-bar-host-${h.id}`).gap(8).items_center().flex_none()
+        const hostRow = h_flex().id(`hm-bar-host-${h.id}`).gap(7).items_center().flex_none()
           .child(h_flex().gap(5).items_center().flex_none()
             .child(div().id(`hm-bar-dot-${h.id}`).size(6).rounded(3).bg(dotColor).flex_none())
             .child(div().whitespace_nowrap().text_color(t.foreground).font_medium().child(h.id)))
@@ -950,6 +978,20 @@ export default class HostMonitor extends View {
         })
         .child(r.label)));
 
+    const visibleHosts = hosts.filter((h) => hostPrefs(prefs, h.id, true).bigView);
+    const hasCustomH = this.liveH !== null || prefs.panelH !== null;
+    const rowCount = Math.max(1, isWide ? Math.ceil(visibleHosts.length / 2) : visibleHosts.length);
+    const estCardH = visibleHosts.some((h) => {
+      const s = (h.source === "hub" && this.seriesByHost[h.id])
+        ? this.seriesByHost[h.id]
+        : localSeriesForHost(this.localHistory, h.id, this.hours, this.data?.now ?? Math.floor(Date.now() / 1000));
+      return Boolean(s.load || s.cpu || s.mem || s.disk_pct);
+    }) ? 250 : 170;
+    const snugH = this.tab === "settings"
+      ? panelH
+      : Math.max(220, Math.min(panelH, 36 + (isWide ? 0 : 28) + rowCount * estCardH + (rowCount - 1) * 10 + 24));
+    const effectiveH = hasCustomH ? panelH : snugH;
+
     const startResize = (mode) => (e, c) => {
       c.stop_propagation();
       this.resizing = {
@@ -957,7 +999,7 @@ export default class HostMonitor extends View {
         startX: e?.position?.x ?? 0,
         startY: e?.position?.y ?? 0,
         startW: panelW,
-        startH: panelH,
+        startH: effectiveH,
       };
       c.notify();
     };
@@ -1019,7 +1061,6 @@ export default class HostMonitor extends View {
             .child(div().text_size(11).text_color(t.muted).child(w)))));
       }
 
-      const visibleHosts = hosts.filter((h) => hostPrefs(prefs, h.id, true).bigView);
       const innerW = panelW - 20;
       const cardW = isWide ? Math.floor((innerW - 10) / 2) : innerW;
       if (!visibleHosts.length) {
@@ -1088,7 +1129,7 @@ export default class HostMonitor extends View {
         if (this.resizing) this.finishResize(c);
       })
       .w(panelW)
-      .h(panelH)
+      .h(effectiveH)
       .rounded(8)
       .border(1)
       .border_color(t.border)

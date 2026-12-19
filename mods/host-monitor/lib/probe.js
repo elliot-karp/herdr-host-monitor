@@ -30,7 +30,7 @@ case "$os" in
     cpu_ticks=$(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; print t, $5+$6; exit}' /proc/stat 2>/dev/null)
     cpu=$(ps -A -o %cpu= 2>/dev/null | awk -v c="$cores" '{s+=$1} END{if(c>0){v=s/c; if(v>100)v=100; printf "%.1f", v}}')
     mem=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if(t>0) printf "%.1f", (t-a)/t*100}' /proc/meminfo 2>/dev/null)
-    net=$(awk -F'[: ]+' 'NR>2 && $2 != "lo" && $2 != "" {rx+=$3; tx+=$11} END{if(rx+tx>0) printf "%.0f %.0f", rx, tx}' /proc/net/dev 2>/dev/null)
+    net=$(awk -F: 'NR>2 {gsub(/^ +| +$/, "", $1); if ($1 != "lo" && $1 != "") {gsub(/^ +/, "", $2); split($2, a, / +/); rx+=a[1]; tx+=a[9]}} END{if(rx+tx>0) printf "%.0f %.0f", rx, tx}' /proc/net/dev 2>/dev/null)
     disk_mount=/
     ;;
 esac

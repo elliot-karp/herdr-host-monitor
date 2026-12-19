@@ -21,10 +21,10 @@ export const STAT_LABELS = {
 
 export const DEFAULT_STATS = {
   load: true,
-  cpu: true,
+  cpu: false,
   ram: true,
   disk: true,
-  network: true,
+  network: false,
   ping: false,
 };
 

@@ -156,7 +156,10 @@ test("resolveHosts includes local machine + ready hc machines in exec-only mode"
 
   const bar = formatBarHost(hosts[0], prefs);
   assert.equal(bar.level, "ok");
-  assert.ok(bar.parts.some((p) => p.key === "cpu" && p.text === "C 18%"));
+  assert.ok(bar.parts.some((p) => p.key === "load" && p.text === "L 1.5"));
+  assert.ok(bar.parts.some((p) => p.key === "ram" && p.text === "R 55%"));
+  assert.ok(bar.parts.some((p) => p.key === "disk" && p.text === "D 200G"));
+  assert.ok(!bar.parts.some((p) => p.key === "network"));
 });
 
 test("optional hub mode merges aliases and falls back cleanly when hub is down", () => {
